@@ -802,9 +802,10 @@ class IPAPricePredictor:
         os.makedirs(save_path, exist_ok=True)
         figures = []
 
-        # Historical price trend: every quarter with a price, titled with the range actually loaded
+        # Historical price trend: every quarter with a price, titled with the range actually loaded.
+        # A quarter without a price stays NaN, so the line breaks there instead of bridging it.
         fig1, ax1 = plt.subplots(figsize=(14, 6))
-        history = self.quarterly_base['IPA_Price_TWD']
+        history = self.quarterly_base['IPA_Price_TWD'].resample('QE').asfreq()
         ax1.plot(history.index, history, 'b-', linewidth=2, label='IPA Price')
         ax1.set_title(f'Isopropyl Alcohol (IPA) Historical Price Trend ({self._price_range_label()})', fontsize=14)
         ax1.set_xlabel('Time', fontsize=12)
