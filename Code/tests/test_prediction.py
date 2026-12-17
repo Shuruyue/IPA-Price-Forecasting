@@ -249,4 +249,5 @@ class TestEndToEndOffline:
         features = p.feature_engineer.build_quarterly_features(table).loc[q1, p.feature_cols]
         assert not features.isna().any()
         expected = float(p.models['xgboost'].predict(features.to_numpy(dtype=float).reshape(1, -1))[0])
-        assert forecast['XGBoost'].iloc[0] == pytest.approx(expected)
+        # the column carries the backend's name: 'GradientBoosting' when xgboost is not installed
+        assert forecast[p.model_display_names['xgboost']].iloc[0] == pytest.approx(expected)

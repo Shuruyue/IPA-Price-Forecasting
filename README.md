@@ -4,7 +4,7 @@
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Result.** On the bundled synthetic price series, each quarter is forecast one quarter ahead from what is known at the end of the previous quarter. Over the nine test quarters, SARIMA's mean absolute percentage error is 3.6 %, the naive forecast (next quarter = this quarter) 5.0 %, and gradient-boosted trees 6.1 %, so the tree model does not beat the naive forecast. An earlier version of this repository reported 2.3 % for the tree model on the original data; that figure came from features that contained the price being forecast and is withdrawn ([correction](#correction-of-earlier-results)).
+**Result.** On the bundled synthetic price series, each quarter is forecast one quarter ahead from what is known at the end of the previous quarter. Over the nine test quarters, SARIMA's mean absolute percentage error is 3.6 %, the naive forecast (next quarter = this quarter) 5.0 %, and gradient-boosted trees 6.1 %, so the tree model does not beat the naive forecast. An earlier version of this repository reported 2.3 % for the tree model on the original data; that figure came from features that contained the price being forecast and is withdrawn ([correction](#correction-of-earlier-results)). On the original data the corrected pipeline gives 8.9 % for the tree model (XGBoost, default seed), 8.0 % for SARIMA and 6.9 % for the naive forecast ([real data](#real-data)).
 
 Quarterly price forecasting for isopropyl alcohol (IPA, TWD/kg), built as the final project of an Engineering Economics course. A tree-based model and SARIMA are tuned by walk-forward validation on 2012–2024 data, compared with a naive forecast, combined into an ensemble, and used to forecast 2025 and 2026 quarter by quarter, with energy prices, exchange rates, equity proxies and geopolitical event indicators as exogenous drivers.
 
@@ -31,7 +31,22 @@ The effect on the synthetic sample, over the same nine test quarters (2022Q4–2
 | Before (commit `29318da`) | 2.33 % | 100 % | 9.33 % (up to 9 quarters ahead) | 4.57 % (interpolated target) |
 | After | 6.10 % | 33 % | 3.62 % (1 quarter ahead) | 4.98 % |
 
-The earlier pipeline gives nearly the same numbers on the synthetic series (2.3 %, 100 %) as it reported for the real data (2.3 %, 100 %). It also showed the same sign of trouble: a test error far below the cross-validation error. The original monthly price file is no longer available, so the real-data results have not been recomputed.
+The earlier pipeline gives nearly the same numbers on the synthetic series (2.3 %, 100 %) as it reported for the real data (2.3 %, 100 %). It also showed the same sign of trouble: a test error far below the cross-validation error.
+
+### Real data
+
+The digitized price series of the course project is kept private (see the data notice), so only summary numbers are given here. The corrected pipeline was run on it with the market data cached by the original course run (2012-01-01 to 2024-12-31) and the default seed, once with XGBoost and once with the scikit-learn fallback. Same nine test quarters (2022Q4–2024Q4), each forecast one quarter ahead:
+
+| Model | Test MAPE | Direction accuracy | CV MAPE |
+|---|---|---|---|
+| XGBoost | 8.9 % | 56 % | 9.2 % |
+| GradientBoosting (fallback) | 6.2 % | 56 % | 9.5 % |
+| SARIMA (1,1,0)(1,1,0)₄ | 8.0 % | 44 % | 5.6 % |
+| Naive (last quarter) | 6.9 % | — | 6.3 % |
+| Ensemble with XGBoost | 7.6 % | 56 % | — |
+| Ensemble with GradientBoosting | 6.8 % | 67 % | — |
+
+On these data every tree configuration chosen by the cross-validation subsamples the training rows, so the tree model's result depends on the random seed (`--seed`). Over seeds 0–19 its test MAPE ranges from 6.3 % to 10.4 % (median 8.8 %) with XGBoost and from 6.7 % to 8.1 % (median 7.2 %) with GradientBoosting; it beats the naive forecast for 1 and 4 of the 20 seeds. On the real data, as on the synthetic series, no model reliably beats the naive forecast.
 
 ## Method
 
@@ -43,7 +58,7 @@ The earlier pipeline gives nearly the same numbers on the synthetic series (2.3 
 | Models | Gradient-boosted trees (XGBoost, with scikit-learn `GradientBoosting` as automatic fallback), SARIMA and a naive forecast. The tree model and SARIMA are tuned by walk-forward cross-validation |
 | Evaluation | The last 20 % of quarters are held out. Every model forecasts each test quarter one quarter ahead from the actual history, in cross-validation and on the test set. Direction accuracy counts the quarters where the forecast moves away from the last known price in the same direction as the actual price |
 | Ensemble | Tree model and SARIMA, weighted by inverse squared CV-MAPE; a model much weaker than the best one is suppressed |
-| Forecast | Both models are refitted on all quarters. The tree model forecasts recursively; drivers are projected with a damped drift. Confidence bands come from recent volatility and the test residuals |
+| Forecast | Both models are refitted on all quarters. The tree model forecasts recursively; drivers are projected with a damped drift. The optimistic and pessimistic scenarios are the base forecast ± one fixed percentage: the largest of 3 %, the relative volatility of the last 12 quarters and the 75th percentile of the test errors. The band does not widen with the horizon and is not a confidence interval |
 | Outputs | Figures, HTML/CSV reports, feature importance, sensitivity analysis, walk-forward backtest table and a run manifest |
 
 Background and design notes: [`docs/IPA_Price_Forecasting_Project_Proposal.md`](docs/IPA_Price_Forecasting_Project_Proposal.md)
@@ -102,7 +117,7 @@ deterministically.
 
 ```bash
 cd Code
-python -m pytest -q tests      # 79 tests, no network access needed
+python -m pytest -q tests      # 81 tests, no network access needed
 ```
 
 Besides unit tests, the suite guards against look-ahead. It checks the following:
@@ -112,13 +127,14 @@ Besides unit tests, the suite guards against look-ahead. It checks the following
 - a quarter to be forecast gets the same features as in training;
 - SARIMA's one-step predictions ignore later quarters.
 
-An offline end-to-end test runs the whole pipeline on the synthetic prices with synthetic market data. CI runs the tests on Ubuntu and Windows with Python 3.10 and 3.12.
+An offline end-to-end test runs the whole pipeline on the synthetic prices with synthetic market data. CI runs the tests on Ubuntu and Windows with Python 3.10 and 3.12, and once more on Ubuntu without xgboost (GradientBoosting fallback).
 
 ## Limitations
 
 - About 44 usable quarters, nine of them for testing: the error estimates are rough, and the model ranking can change with the data.
-- Results here are for a synthetic series; the real-data study cannot be rerun without the original price file.
-- Future driver values are a damped extrapolation of their recent trend, and the confidence bands do not include the uncertainty of that projection.
+- The real price series is not distributed, so only the summary numbers of the real-data run are given; to rerun the study, supply your own price file.
+- The tree model's result changes with the random seed: on the real data its test MAPE spans about 4 percentage points over 20 seeds with XGBoost (see [real data](#real-data)).
+- Future driver values are a damped extrapolation of their recent trend, and the scenario band does not include the uncertainty of that projection.
 - Yahoo Finance data can be revised or become unavailable, which changes the numbers between runs.
 
 ## Repository layout

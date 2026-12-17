@@ -270,11 +270,13 @@ class XGBoostModel:
         max_depth: int = 6,
         learning_rate: float = 0.1,
         subsample: float = 1.0,
+        random_state: int = 42,
     ) -> None:
         self.n_estimators = n_estimators
         self.max_depth = max_depth
         self.learning_rate = learning_rate
         self.subsample = subsample
+        self.random_state = random_state
         self.model: Any = None
         self.backend_name: Optional[str] = None
         self.display_name: Optional[str] = None
@@ -288,7 +290,7 @@ class XGBoostModel:
                 max_depth=self.max_depth,
                 learning_rate=self.learning_rate,
                 subsample=self.subsample,
-                random_state=42,
+                random_state=self.random_state,
             )
             self.backend_name = 'gradient_boosting'
             self.display_name = 'GradientBoosting'
@@ -299,7 +301,7 @@ class XGBoostModel:
                 max_depth=self.max_depth,
                 learning_rate=self.learning_rate,
                 subsample=self.subsample,
-                random_state=42,
+                random_state=self.random_state,
                 n_jobs=1,
             )
             self.backend_name = 'xgboost'

@@ -264,7 +264,7 @@ class IPAPricePredictor:
             # model's lag features do, so the CV errors are comparable.
             try:
                 if model_key == 'xgboost':
-                    model = XGBoostModel(**params)
+                    model = XGBoostModel(**params, random_state=self.random_seed)
                     model.fit(X[train_idx], y_train)
                     pred = np.asarray(model.predict(X[val_idx]), dtype=float)
                 elif model_key == 'sarima':
@@ -329,7 +329,7 @@ class IPAPricePredictor:
             best_summary = {'CV_MAPE': float('nan'), 'CV_Folds': 0}
 
         print(f"Best XGBoost params: {best_params}")
-        model = XGBoostModel(**best_params)
+        model = XGBoostModel(**best_params, random_state=self.random_seed)
         model.fit(X_train, y_train)
         return model, best_params, best_summary, best_rows
 
@@ -563,7 +563,9 @@ class IPAPricePredictor:
         # quarters, so they start from the last observed quarter.
         print("\n" + "-" * 40)
         print("Refitting the selected models on all quarters for forecasting...")
-        final_xgb = XGBoostModel(**self.best_params['xgboost']).fit(X, y)
+        final_xgb = XGBoostModel(
+            **self.best_params['xgboost'], random_state=self.random_seed,
+        ).fit(X, y)
         self.models['xgboost'] = final_xgb
         self.feature_importance_df = final_xgb.get_feature_importance(feature_cols)
         if 'sarima' in self.models:
@@ -722,7 +724,7 @@ class IPAPricePredictor:
             fallback = float(np.mean(self.y[-4:])) if len(self.y) >= 4 else float(np.mean(self.y))
             predictions['ensemble'] = [fallback] * quarters_ahead
 
-        # --- Confidence intervals ---
+        # --- Scenario range (a fixed +/- fraction, see _compute_uncertainty_ratio) ---
         base_pred = np.asarray(predictions['ensemble'], dtype=float)
         uncertainty_ratio = self._compute_uncertainty_ratio()
         predictions['optimistic'] = (base_pred * (1 + uncertainty_ratio)).tolist()
@@ -748,8 +750,21 @@ class IPAPricePredictor:
         print(f"Adaptive uncertainty band: +/- {uncertainty_ratio * 100:.2f}%")
         return pred_df
 
+    def _price_range_label(self) -> str:
+        """First and last quarter with a price, e.g. '2012Q1-2024Q4'."""
+        if self.quarterly_base is None or self.quarterly_base.empty:
+            return 'no data'
+        first, last = self.quarterly_base.index[0], self.quarterly_base.index[-1]
+        return f'{first.year}Q{first.quarter}-{last.year}Q{last.quarter}'
+
     def _compute_uncertainty_ratio(self) -> float:
-        """Derive adaptive confidence band width from volatility and residuals."""
+        """Half-width of the scenario band, as a fraction of the base forecast.
+
+        The largest of MIN_UNCERTAINTY_RATIO, the coefficient of variation of the last 12
+        quarters and the RESIDUAL_QUANTILE of the absolute test errors over the mean test price.
+        The same fraction is used at every horizon, so this is a scenario range, not a
+        confidence interval that widens with the horizon.
+        """
         recent_history = self.y[-12:] if len(self.y) >= 12 else self.y
         mean_history = np.mean(np.abs(recent_history))
         market_volatility = float(np.std(recent_history) / mean_history) if mean_history > 1e-6 else MIN_UNCERTAINTY_RATIO
@@ -787,14 +802,11 @@ class IPAPricePredictor:
         os.makedirs(save_path, exist_ok=True)
         figures = []
 
-        # Historical price trend
+        # Historical price trend: every quarter with a price, titled with the range actually loaded
         fig1, ax1 = plt.subplots(figsize=(14, 6))
-        ax1.plot(
-            self.quarterly_data.index,
-            self.quarterly_data['IPA_Price_TWD'],
-            'b-', linewidth=2, label='IPA Price',
-        )
-        ax1.set_title('Isopropyl Alcohol (IPA) Historical Price Trend (2012-2024)', fontsize=14)
+        history = self.quarterly_base['IPA_Price_TWD']
+        ax1.plot(history.index, history, 'b-', linewidth=2, label='IPA Price')
+        ax1.set_title(f'Isopropyl Alcohol (IPA) Historical Price Trend ({self._price_range_label()})', fontsize=14)
         ax1.set_xlabel('Time', fontsize=12)
         ax1.set_ylabel('Price (TWD/KG)', fontsize=12)
         ax1.legend()
@@ -1022,10 +1034,12 @@ class IPAPricePredictor:
   <div class="card">
     <h2>Notes</h2>
     <ul>
-      <li>Data range: January 2012 to December 2024</li>
+      <li>Price data: {self._price_range_label()} (quarterly means of the monthly prices)</li>
       <li>Method: Walk-forward tuned {model_method}</li>
       <li>Factors: energy prices, exchange rates, geopolitical events, seasonality</li>
-      <li>Scenario range: based on market volatility and residual distribution</li>
+      <li>Scenario range: base forecast &plusmn; one fixed percentage for every quarter (the largest of 3 %, the
+        relative volatility of the last 12 quarters and the 75th percentile of the test errors); not a
+        statistical confidence interval</li>
     </ul>
     <p class="disclaimer">Disclaimer: prediction is for reference only.</p>
   </div>
