@@ -180,6 +180,26 @@ class TestQuarterlyFeatures:
             forecast = fe.build_quarterly_features(unknown)
             pd.testing.assert_series_equal(forecast.iloc[t], training.iloc[t], check_names=False)
 
+    def test_missing_quarter_is_not_skipped(self, fe, quarterly_base):
+        """A quarter missing from the middle must not make an older quarter look like the last one."""
+        gap = 20
+        reference = fe.build_quarterly_features(quarterly_base)
+        with_gap = quarterly_base.drop(quarterly_base.index[gap])
+        f = fe.build_quarterly_features(with_gap)
+        assert list(f.index) == list(with_gap.index)
+        after = quarterly_base.index[gap + 1]
+        assert np.isnan(f.loc[after, f'{TARGET_COL}_lag1'])
+        assert np.isnan(f.loc[after, 'WTI_Price_lag1'])
+        assert f.loc[after, f'{TARGET_COL}_lag2'] == quarterly_base[TARGET_COL].iloc[gap - 1]
+        # quarters before the gap, and far enough after it, keep their features
+        for t in list(range(9, gap + 1)) + [gap + 9, len(quarterly_base) - 1]:
+            if t == gap:
+                continue
+            q = quarterly_base.index[t]
+            pd.testing.assert_series_equal(f.loc[q], reference.loc[q], check_names=False)
+        table = fe.prepare_quarterly_features(with_gap, TARGET_COL)
+        assert not any(quarterly_base.index[gap + 1:gap + 9].isin(table.index))
+
     def test_prepare_quarterly_features(self, fe, quarterly_base):
         table = fe.prepare_quarterly_features(quarterly_base, TARGET_COL)
         assert TARGET_COL in table.columns

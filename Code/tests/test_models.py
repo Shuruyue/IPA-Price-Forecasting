@@ -113,6 +113,18 @@ class TestXGBoostModel:
         with pytest.raises(Exception):
             model.predict(np.array([[1, 2, 3]]))
 
+    def test_random_state_reaches_backend(self, synthetic_data):
+        # --seed is passed on as random_state; with subsample < 1 it changes the fitted trees
+        X_train, y_train, X_test, _ = synthetic_data
+
+        def fit(seed):
+            return XGBoostModel(n_estimators=30, subsample=0.7, random_state=seed).fit(X_train, y_train)
+
+        a, b, c = fit(1), fit(1), fit(2)
+        assert a.model.get_params()['random_state'] == 1
+        np.testing.assert_array_equal(a.predict(X_test), b.predict(X_test))
+        assert not np.allclose(a.predict(X_test), c.predict(X_test))
+
     def test_backend_name_set(self, synthetic_data):
         X_train, y_train, _, _ = synthetic_data
         model = XGBoostModel(n_estimators=10)

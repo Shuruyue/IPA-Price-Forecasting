@@ -162,6 +162,23 @@ class IPAFeatureEngineer:
         value and rolling means of earlier quarters; any other column (event indicators) enters
         as its previous-quarter value.
         """
+        # shift(k) below means "k quarters earlier" only when no quarter is missing. A quarter
+        # dropped from the middle (e.g. one with a missing month) is put back as NaN, so the
+        # features that need it become NaN instead of silently using an older quarter.
+        quarters = base.index.to_period('Q')
+        if quarters.has_duplicates:
+            raise ValueError("The quarterly table has more than one row for a quarter.")
+        all_quarters = pd.period_range(quarters.min(), quarters.max(), freq='Q')
+        if len(all_quarters) > len(quarters):
+            filled = base.copy()
+            filled.index = quarters
+            filled = filled.sort_index().reindex(all_quarters)
+            filled.index = filled.index.to_timestamp(how='end').normalize()
+            features = IPAFeatureEngineer.build_quarterly_features(filled, target_col)
+            features = features.iloc[all_quarters.get_indexer(quarters)]
+            features.index = base.index
+            return features
+
         y = base[target_col].astype(float)
         past = y.shift(1)
         features: Dict[str, pd.Series] = {}
