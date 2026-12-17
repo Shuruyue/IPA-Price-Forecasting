@@ -220,7 +220,7 @@ class IPAPricePredictor:
         self.data = external_data
         if external_data is not None and not external_data.empty:
             base = base.join(feature_engineer.resample_to_quarterly(external_data), how='left')
-        self.quarterly_base = base.sort_index()
+        self.quarterly_base = self._last_consecutive_quarters(base.sort_index())
 
         print("\n[4/4] Feature engineering...")
         self.quarterly_data = feature_engineer.prepare_quarterly_features(
@@ -231,6 +231,31 @@ class IPAPricePredictor:
         print(f"  Quarters with a price: {len(self.quarterly_base)}")
         print(f"  Quarters with all features: {len(self.quarterly_data)}")
         return self
+
+    @staticmethod
+    def _last_consecutive_quarters(base: pd.DataFrame) -> pd.DataFrame:
+        """The quarters after the last quarter without a price.
+
+        SARIMA, the naive forecast, direction accuracy and the walk-forward splits all treat
+        neighbouring rows as neighbouring quarters. A quarter dropped from the middle (a month
+        without a price) would break that, and filling it in would use later prices, so only
+        the run of consecutive quarters at the end is kept.
+        """
+        if len(base) < 2:
+            return base
+        quarters = base.index.to_period('Q')
+        breaks = np.flatnonzero(np.diff(quarters.asi8) != 1)
+        if not len(breaks):
+            return base
+        start = int(breaks[-1]) + 1
+        missing = pd.period_range(quarters[0], quarters[-1], freq='Q').difference(quarters)
+        message = (
+            f"Quarters without a price: {', '.join(str(q) for q in missing)}. The models need "
+            f"consecutive quarters, so only {quarters[start]}-{quarters[-1]} is used."
+        )
+        logger.warning(message)
+        print(f"[WARN] {message}")
+        return base.iloc[start:]
 
     # ------------------------------------------------------------------
     # Walk-forward backtesting
@@ -802,10 +827,9 @@ class IPAPricePredictor:
         os.makedirs(save_path, exist_ok=True)
         figures = []
 
-        # Historical price trend: every quarter with a price, titled with the range actually loaded.
-        # A quarter without a price stays NaN, so the line breaks there instead of bridging it.
+        # Historical price trend: every quarter with a price, titled with the range actually loaded
         fig1, ax1 = plt.subplots(figsize=(14, 6))
-        history = self.quarterly_base['IPA_Price_TWD'].resample('QE').asfreq()
+        history = self.quarterly_base['IPA_Price_TWD']
         ax1.plot(history.index, history, 'b-', linewidth=2, label='IPA Price')
         ax1.set_title(f'Isopropyl Alcohol (IPA) Historical Price Trend ({self._price_range_label()})', fontsize=14)
         ax1.set_xlabel('Time', fontsize=12)

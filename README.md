@@ -52,7 +52,7 @@ On these data every tree configuration chosen by the cross-validation subsamples
 
 | Stage | What it does |
 |---|---|
-| Target | Mean of the three monthly IPA prices of each quarter (incomplete quarters are dropped) |
+| Target | Mean of the three monthly IPA prices of each quarter (incomplete quarters are dropped; if one falls in the middle of the series, only the quarters after it are used, because the models need consecutive quarters) |
 | Exogenous data | Yahoo Finance: WTI `CL=F`, Brent `BZ=F`, natural gas `NG=F`, `USDTWD=X`, dollar index `DX-Y.NYB`, `^TWII`, `TSM`, as quarterly means of daily closes; event indicators for COVID-19, the Russia–Ukraine war, the Red Sea crisis and the US–China trade war (share of the quarter) |
 | Features | Built from earlier quarters only: price lags 1–4; mean, standard deviation, maximum and minimum of the last 2, 4 and 8 quarters; price change over the last 1, 2 and 4 quarters; previous-quarter driver values, their 2- and 4-quarter means and products; previous-quarter event indicators; the calendar quarter. Training and forecasting call the same function (`build_quarterly_features`) |
 | Models | Gradient-boosted trees (XGBoost, with scikit-learn `GradientBoosting` as automatic fallback), SARIMA and a naive forecast. The tree model and SARIMA are tuned by walk-forward cross-validation |
@@ -117,7 +117,7 @@ deterministically.
 
 ```bash
 cd Code
-python -m pytest -q tests      # 81 tests, no network access needed
+python -m pytest -q tests      # 83 tests, no network access needed
 ```
 
 Besides unit tests, the suite guards against look-ahead. It checks the following:

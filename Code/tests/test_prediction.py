@@ -193,10 +193,8 @@ class TestModuleConstants:
 # End to end, offline: synthetic sample prices and synthetic market data
 # ---------------------------------------------------------------------------
 
-@pytest.fixture
-def offline_run(tmp_path, monkeypatch):
+def _use_synthetic_market(monkeypatch):
     from ipa_data_collector import IPADataCollector
-    from ipa_feature_engineering import SAMPLE_IPA_JSON_PATH
 
     days = pd.date_range('2012-01-01', '2024-12-31', freq='D')
     rng = np.random.default_rng(3)
@@ -208,6 +206,12 @@ def offline_run(tmp_path, monkeypatch):
         market[col] = (days.year >= 2020).astype(int)
     monkeypatch.setattr(IPADataCollector, 'collect_all_data', lambda self: market.copy())
 
+
+@pytest.fixture
+def offline_run(tmp_path, monkeypatch):
+    from ipa_feature_engineering import SAMPLE_IPA_JSON_PATH
+
+    _use_synthetic_market(monkeypatch)
     p = IPAPricePredictor(
         target_year=2025, price_file=SAMPLE_IPA_JSON_PATH, cache_dir=str(tmp_path),
         figures_dir=str(tmp_path / 'fig'), reports_dir=str(tmp_path / 'rep'),
@@ -251,3 +255,34 @@ class TestEndToEndOffline:
         expected = float(p.models['xgboost'].predict(features.to_numpy(dtype=float).reshape(1, -1))[0])
         # the column carries the backend's name: 'GradientBoosting' when xgboost is not installed
         assert forecast[p.model_display_names['xgboost']].iloc[0] == pytest.approx(expected)
+
+
+class TestMissingQuarter:
+    def test_only_quarters_after_the_gap_are_used(self, tmp_path, monkeypatch):
+        """SARIMA, the naive forecast and the splits treat neighbouring rows as neighbouring quarters."""
+        import json
+
+        from ipa_feature_engineering import SAMPLE_IPA_JSON_PATH
+
+        _use_synthetic_market(monkeypatch)
+        with open(SAMPLE_IPA_JSON_PATH, encoding='utf-8') as fh:
+            data = json.load(fh)
+        data['prices'] = [row for row in data['prices'] if row['date'] != '2016-05']  # drops 2016Q2
+        price_file = tmp_path / 'prices_with_gap.json'
+        price_file.write_text(json.dumps(data), encoding='utf-8')
+
+        p = IPAPricePredictor(
+            target_year=2025, price_file=str(price_file), cache_dir=str(tmp_path),
+            figures_dir=str(tmp_path / 'fig'), reports_dir=str(tmp_path / 'rep'),
+        )
+        p.load_and_prepare_data()
+        base_quarters = p.quarterly_base.index.to_period('Q')
+        assert str(base_quarters[0]) == '2016Q3' and str(base_quarters[-1]) == '2024Q4'
+        for table in (p.quarterly_base, p.quarterly_data):
+            assert (np.diff(table.index.to_period('Q').asi8) == 1).all()
+        assert p._price_range_label() == '2016Q3-2024Q4'
+
+    def test_consecutive_quarters_are_kept(self):
+        index = pd.date_range('2015-03-31', periods=12, freq='QE')
+        base = pd.DataFrame({'IPA_Price_TWD': np.arange(12.0)}, index=index)
+        assert IPAPricePredictor._last_consecutive_quarters(base) is base
